@@ -16,7 +16,7 @@ import pandas as pd
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="Despensa Inteligente", page_icon="🍳", layout="wide")
+st.set_page_config(page_title="Despensa Inteligente", page_icon=":material/skillet:", layout="wide")
 
 # ----------------------------------------------------------------------------
 # Configuracion
@@ -204,7 +204,7 @@ def avg_grade(grades):
 st.session_state["fallas"] = set()
 st.session_state["sin_resultado"] = set()
 
-st.title("🍳 Despensa Inteligente")
+st.title("Despensa Inteligente")
 st.caption("De lo que ya tienes en casa a la receta (y la lista del súper) ideal para ti.")
 
 with st.sidebar:
@@ -248,7 +248,7 @@ if recetas.empty:
 recetas = recetas.sort_values(["Faltan", "Pasos (aprox.)"], ascending=[True, True])
 recetas = recetas.reset_index(drop=True)
 
-tab1, tab2, tab3 = st.tabs(["🍽️ Recetas para ti", "🛒 Lista de compras y nutrición", "🍹 Bebida"])
+tab1, tab2, tab3 = st.tabs([":material/restaurant: Recetas para ti", ":material/shopping_cart: Lista de compras y nutrición", ":material/local_bar: Bebida"])
 
 # ---- Tab 1: recetas ---------------------------------------------------------
 with tab1:
@@ -305,7 +305,7 @@ with tab2:
         m3.metric("Nutri-Score promedio", avg_grade(compras["_grado"]).upper() if not compras.empty else "?")
 
         if compras.empty:
-            st.success("¡Ya tienes todo para tus recetas! 🎉")
+            st.success("¡Ya tienes todo para tus recetas!")
         else:
             st.subheader("Tu lista de súper")
             st.dataframe(compras.drop(columns="_grado").sort_values("Se usa en (recetas)", ascending=False),
@@ -325,7 +325,7 @@ with tab2:
                        "'?' significa que no hay dato suficiente.")
 
         for _, fila in seleccion.iterrows():
-            with st.expander(f"📖 {fila['Receta']} — instrucciones"):
+            with st.expander(f"{fila['Receta']} — instrucciones"):
                 st.write(fila["Instrucciones"])
 
 # ---- Tab 3: bebida ----------------------------------------------------------
