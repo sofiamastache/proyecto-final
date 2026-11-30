@@ -173,56 +173,73 @@ def _get_con_reintentos(url, params):
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
 def catalogo_bebidas():
     """Todas las bebidas de TheCocktailDB con sus ingredientes (cache de 24 h).
-    Si no responde ninguna letra lanza RuntimeError (y no se guarda en cache)."""
+    Si CUALQUIER letra falla lanza RuntimeError: asi no se guarda en cache un catalogo
+    incompleto por 24 horas y se vuelve a intentar en la siguiente carga."""
     with ThreadPoolExecutor(max_workers=8) as ex:
         respuestas = list(ex.map(lambda l: _get_con_reintentos(f"{COCKTAILDB}/search.php", {"f": l}),
                                  LETRAS))
-    if all(r is None for r in respuestas):
-        raise RuntimeError("TheCocktailDB no respondió")
+    if any(r is None for r in respuestas):
+        raise RuntimeError("TheCocktailDB no respondió completo")
     bebidas = []
     for r in respuestas:
-        for d in as_list((r or {}).get("drinks")):
+        for d in as_list(r.get("drinks")):
             ings = [(d.get(f"strIngredient{k}") or "").strip() for k in range(1, 16)]
+            tipo = (d.get("strAlcoholic") or "").strip().lower()
             bebidas.append({"id": d["idDrink"], "nombre": d["strDrink"], "foto": d.get("strDrinkThumb"),
-                            "alcohol": d.get("strAlcoholic") != "Non alcoholic",
+                            "alcohol": tipo != "non alcoholic",
                             "ingredientes": [i for i in ings if i]})
     return bebidas
 
 
-def coincide_palabra(item, ingrediente):
-    """Como coincide(), pero por palabra completa: 'ice' no debe contar dentro de 'juice'."""
-    return bool(item) and re.search(rf"\b{re.escape(item)}\b", ingrediente) is not None
+def formas(item):
+    """'tomatoe' (de 'tomatoes') tambien debe encontrar 'tomato juice'; 'cherrie' -> 'cherry'."""
+    f = {item}
+    if item.endswith("oe"):
+        f.add(item[:-1])
+    if item.endswith("ie"):
+        f.add(item[:-2] + "y")
+    return f
 
 
-def drinks_for_plan(terms, en_lista, solo_sin_alcohol, top_n=6):
+def patron(items):
+    """Un solo regex por palabra completa para todos los items: 'ice' no cuenta dentro de 'juice'."""
+    todas = sorted({f for i in items if i for f in formas(i)}, key=len, reverse=True)
+    return re.compile(r"\b(?:" + "|".join(map(re.escape, todas)) + r")\b") if todas else None
+
+
+def drinks_for_plan(terms, en_lista, solo_sin_alcohol, con_basicos, top_n=6):
     """Ordena las bebidas por: cuántos ingredientes ya tienes, luego cuántos ya vas a comprar
-    para tu receta, y al final cuántos tendrías que comprar de más."""
+    para tu receta, y al final cuántos tendrías que comprar de más.
+    Regresa (bebidas, hubo_falla)."""
     try:
         catalogo = catalogo_bebidas()
     except RuntimeError:
         st.session_state["fallas"].add("TheCocktailDB")
-        return []
-    alacena = [norm(t) for t in terms] + [norm(b) for b in BASICOS_BEBIDA]
+        return [], True
+    p_alacena = patron(norm(t) for t in terms)
     lista = [norm(i) for i in en_lista]
+    p_lista = patron(lista)
+    basicos = {norm(b) for b in BASICOS_BEBIDA} if con_basicos else set()
     filas = []
     for b in catalogo:
         if solo_sin_alcohol and b["alcohol"]:
             continue
-        tengo, en_compras, extra = [], [], []
+        tengo, en_compras, extra, reales = [], [], [], 0
         for ing in b["ingredientes"]:
             ni = norm(ing)
-            if any(coincide_palabra(p, ni) for p in alacena):
+            if ni in basicos:  # exacto: 'tonic water' o 'ice cream' NO son basicos
                 tengo.append(ing)
-            elif any(coincide_palabra(p, ni) or coincide_palabra(ni, p) for p in lista):
+            elif p_alacena and p_alacena.search(ni):
+                tengo.append(ing)
+                reales += 1
+            elif (p_lista and p_lista.search(ni)) or any(ni in formas(x) for x in lista):
                 en_compras.append(ing)
             else:
                 extra.append(ing)
-        # Agua, hielo y sal no cuentan como "aprovechar" la alacena: solo no se compran.
-        reales = [i for i in tengo if not any(coincide_palabra(norm(x), norm(i)) for x in BASICOS_BEBIDA)]
         filas.append({**b, "tengo": tengo, "en_compras": en_compras, "extra": extra,
-                      "aprovecha": len(reales) + len(en_compras)})
+                      "aprovecha": reales + len(en_compras)})
     filas.sort(key=lambda f: (-f["aprovecha"], len(f["extra"]), f["nombre"]))
-    return filas[:top_n]
+    return filas[:top_n], False
 
 
 # ----------------------------------------------------------------------------
@@ -485,14 +502,23 @@ with tab2:
 with tab3:
     en_lista = [i for _, f in seleccion.iterrows() for i in f["lista_falta"]] if plan else []
     st.subheader("Algo para acompañar")
-    st.caption("Bebidas que aprovechan tu alacena y lo que ya vas a comprar para tus recetas, "
-               "con lo mínimo extra.")
-    bebidas = drinks_for_plan(terminos, en_lista, sin_alcohol)
-    if not bebidas:
-        st.info("No pudimos cargar bebidas en este momento. Intenta de nuevo en un momento.")
+    with st.spinner("Buscando bebidas..."):
+        bebidas, fallo = drinks_for_plan(terminos, en_lista, sin_alcohol, basicos)
+    if fallo:
+        st.info("TheCocktailDB no respondió por ahora. Las recetas y tu lista siguen funcionando; "
+                "intenta de nuevo en un momento.")
+    elif not bebidas:
+        st.info("No hay bebidas con estos filtros. Prueba desmarcando 'Bebida sin alcohol'.")
     else:
+        if bebidas[0]["aprovecha"] > 0:
+            st.caption("Bebidas que aprovechan tu alacena y lo que ya vas a comprar para tus recetas, "
+                       "con lo mínimo extra.")
+        else:
+            st.caption("Ninguna bebida usa lo que tienes o lo que vas a comprar; "
+                       "estas son las que piden menos compras extra.")
         st.html(bebidas_html(bebidas))
-        st.caption("Agua, hielo y sal cuentan como básicos de casa.")
+        if basicos:
+            st.caption("Agua, hielo y sal cuentan como básicos de casa.")
 
 # ---- Estado de las APIs -----------------------------------------------------
 fallas = st.session_state["fallas"]
