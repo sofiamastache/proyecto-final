@@ -38,9 +38,31 @@ NUTRI_COLORS = {"a": "#1a9850", "b": "#91cf60", "c": "#fee08b",
                 "d": "#fc8d59", "e": "#d73027", "?": "#bdbdbd"}
 GRADE_NUM = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}
 
-PITCH = ("**Cocina rápido y sostenible con lo que ya tienes, y compra solo lo necesario.** "
-         "Te mostramos recetas según tu alacena, con pocos pasos y el Nutri-Score/Eco-Score "
-         "de lo que te falta, para decidir en segundos y que cada peso rinda más.")
+HEADER_HTML = """
+<style>
+.di-hero {background:#EFE9DC; border:1px solid #DDD5C4; border-radius:14px;
+          padding:28px 32px 24px; margin-bottom:8px;}
+.di-marca {font-size:.8rem; letter-spacing:.14em; text-transform:uppercase;
+           color:#5B7B3A; font-weight:700; margin:0 0 6px;}
+.di-titulo {font-size:2.1rem; line-height:1.15; font-weight:700; color:#2B2A24; margin:0;}
+.di-sub {font-size:1rem; color:#5E5B50; margin:10px 0 18px; max-width:46rem;}
+.di-chips {display:flex; flex-wrap:wrap; gap:8px;}
+.di-chip {background:#FAF7F0; border:1px solid #CFC6B2; border-radius:999px;
+          padding:5px 14px; font-size:.85rem; color:#2B2A24;}
+.di-chip b {color:#5B7B3A;}
+</style>
+<div class="di-hero">
+  <p class="di-marca">Despensa Inteligente</p>
+  <p class="di-titulo">Cocina con lo que ya tienes.<br>Compra solo lo necesario.</p>
+  <p class="di-sub">Te mostramos qué puedes cocinar hoy con tu alacena, qué te falta comprar
+  y qué tan saludable y sostenible es, para decidir en segundos y que cada peso rinda más.</p>
+  <div class="di-chips">
+    <span class="di-chip"><b>Recetas</b> según tu alacena</span>
+    <span class="di-chip"><b>Lista de súper</b> solo con lo que falta</span>
+    <span class="di-chip"><b>Nutri-Score y Eco-Score</b> de cada compra</span>
+  </div>
+</div>
+"""
 
 # ----------------------------------------------------------------------------
 # Capa de APIs: cache + reintentos + manejo de errores
@@ -204,8 +226,7 @@ def avg_grade(grades):
 st.session_state["fallas"] = set()
 st.session_state["sin_resultado"] = set()
 
-st.title("Despensa Inteligente")
-st.caption("De lo que ya tienes en casa a la receta (y la lista del súper) ideal para ti.")
+st.html(HEADER_HTML)
 
 with st.sidebar:
     st.header("1. Tu alacena")
@@ -221,7 +242,6 @@ with st.sidebar:
     st.caption("Datos: TheMealDB · Open Food Facts · TheCocktailDB")
 
 terminos = list(dict.fromkeys(e.strip().lower() for e in elegidos if e.strip()))
-st.info(PITCH)
 if not terminos:
     st.warning("Elige al menos un ingrediente de tu alacena para empezar.")
     st.stop()
