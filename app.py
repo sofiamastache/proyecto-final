@@ -7,6 +7,7 @@ Dashboard en Streamlit que integra 3 APIs abiertas (sin API key):
 
 Ejecutar:  streamlit run app.py
 """
+import html
 import re
 import time
 from collections import Counter
@@ -220,6 +221,40 @@ def avg_grade(grades):
     return "abcde"[round(sum(nums) / len(nums)) - 1]
 
 
+def tarjetas_html(df):
+    """Tarjetas con foto, cobertura y lo que falta (top de recetas)."""
+    tarjetas = []
+    for _, r in df.iterrows():
+        foto = html.escape(r["Foto"] or "")
+        img = f'<img src="{foto}/medium" alt="">' if foto else '<div class="di-sinfoto"></div>'
+        origen = " · ".join(x for x in [r["Cocina"], r["Categoría"]] if x)
+        tarjetas.append(f"""
+<div class="di-card">
+  {img}
+  <div class="di-card-body">
+    <p class="di-card-meta">{html.escape(origen)}</p>
+    <p class="di-card-titulo">{html.escape(r["Receta"])}</p>
+    <div class="di-barra"><span style="width:{int(r["Cobertura (%)"])}%"></span></div>
+    <p class="di-card-dato"><b>Ya tienes {int(r["Cobertura (%)"])}%</b> · faltan {int(r["Faltan"])} ·
+       ~{int(r["Pasos (aprox.)"])} pasos</p>
+  </div>
+</div>""")
+    return """
+<style>
+.di-grid {display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:16px;}
+.di-card {background:#FFFFFF; border:1px solid #DDD5C4; border-radius:12px; overflow:hidden;}
+.di-card img, .di-sinfoto {width:100%; height:150px; object-fit:cover; display:block; background:#EFE9DC;}
+.di-card-body {padding:12px 14px 14px;}
+.di-card-meta {font-size:.75rem; color:#7A7566; text-transform:uppercase; letter-spacing:.06em; margin:0 0 4px;}
+.di-card-titulo {font-weight:700; color:#2B2A24; margin:0 0 10px; line-height:1.25; min-height:2.5em;}
+.di-barra {height:6px; background:#EFE9DC; border-radius:99px; overflow:hidden; margin-bottom:8px;}
+.di-barra span {display:block; height:100%; background:#5B7B3A;}
+.di-card-dato {font-size:.85rem; color:#5E5B50; margin:0;}
+.di-card-dato b {color:#5B7B3A;}
+</style>
+<div class="di-grid">""" + "".join(tarjetas) + "</div>"
+
+
 # ----------------------------------------------------------------------------
 # Interfaz
 # ----------------------------------------------------------------------------
@@ -277,22 +312,28 @@ with tab1:
     c2.metric("Mejor cobertura", f"{recetas['Cobertura (%)'].max()}%")
     c3.metric("Compra mínima", f"{recetas['Faltan'].min()} ingredientes")
 
-    graf = alt.Chart(recetas.head(12)).mark_bar().encode(
-        x=alt.X("Cobertura (%):Q", scale=alt.Scale(domain=[0, 100])),
-        y=alt.Y("Receta:N", sort="-x", title=None),
-        color=alt.Color("Faltan:Q", scale=alt.Scale(scheme="orangered"),
+    st.subheader("Lo que puedes cocinar hoy")
+    st.caption("Ordenadas por lo que menos te falta comprar y menos pasos.")
+    st.html(tarjetas_html(recetas.head(6)))
+
+    graf = alt.Chart(recetas.head(12)).mark_bar(cornerRadiusEnd=3).encode(
+        x=alt.X("Cobertura (%):Q", scale=alt.Scale(domain=[0, 100]),
+                title="Ya lo tienes en casa (%)"),
+        y=alt.Y("Receta:N", sort="-x", title=None, axis=alt.Axis(labelLimit=260)),
+        color=alt.Color("Faltan:Q", scale=alt.Scale(scheme="greens", reverse=True),
                         legend=alt.Legend(title="Ingredientes que faltan")),
         tooltip=["Receta", "Cobertura (%)", "Tengo", "Faltan", "Pasos (aprox.)"],
-    ).properties(height=max(220, 28 * min(len(recetas), 12)),
-                 title="¿Qué tanto de cada receta ya tienes en casa?")
+    ).properties(height=alt.Step(30), title="¿Qué tanto de cada receta ya tienes en casa?")
+    st.space("medium")
     st.altair_chart(graf, width="stretch")
 
-    st.dataframe(
-        recetas[["Foto", "Receta", "Categoría", "Cocina", "Cobertura (%)", "Faltan", "Pasos (aprox.)"]],
-        column_config={"Foto": st.column_config.ImageColumn(width="small"),
-                       "Cobertura (%)": st.column_config.ProgressColumn(
-                           min_value=0, max_value=100, format="%d%%")},
-        hide_index=True, width="stretch", row_height=60)
+    with st.expander(f"Ver las {len(recetas)} recetas en tabla"):
+        st.dataframe(
+            recetas[["Foto", "Receta", "Categoría", "Cocina", "Cobertura (%)", "Faltan", "Pasos (aprox.)"]],
+            column_config={"Foto": st.column_config.ImageColumn(width="small"),
+                           "Cobertura (%)": st.column_config.ProgressColumn(
+                               min_value=0, max_value=100, format="%d%%")},
+            hide_index=True, width="stretch", row_height=60)
 
 # ---- Tab 2: plan, lista de compras y nutricion ------------------------------
 with tab2:
