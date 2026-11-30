@@ -101,16 +101,25 @@ def meal_detail(meal_id):
 # ---- Open Food Facts --------------------------------------------------------
 def off_lookup(ingredient):
     """Nutri-Score, Eco-Score y kcal/100g de un ingrediente (moda de los primeros productos)."""
+    # Solo productos que ya tienen Nutri-Score. Open Food Facts renombró el Eco-Score a
+    # "environmental score", por eso el campo ecoscore_grade ya no existe.
     d = safe("Open Food Facts", OFF_SEARCH, {
-        "q": ingredient, "page_size": 10,
-        "fields": "product_name,nutriscore_grade,ecoscore_grade,nutriments",
+        "q": f"{ingredient} nutriscore_grade:(a OR b OR c OR d OR e)", "page_size": 10,
+        "fields": "product_name,nutriscore_grade,environmental_score_grade,nutriments",
     })
     hits = as_list((d or {}).get("hits"))
     nutri = Counter(h["nutriscore_grade"] for h in hits if h.get("nutriscore_grade") in GRADE_NUM)
-    eco = Counter(h["ecoscore_grade"] for h in hits if h.get("ecoscore_grade") in GRADE_NUM)
-    kcals = [h["nutriments"]["energy-kcal_100g"] for h in hits
-             if isinstance(h.get("nutriments"), dict)
-             and isinstance(h["nutriments"].get("energy-kcal_100g"), (int, float))]
+    eco = Counter(h["environmental_score_grade"] for h in hits
+                  if h.get("environmental_score_grade") in GRADE_NUM)
+    kcals = []
+    for h in hits:
+        n = h.get("nutriments")
+        if not isinstance(n, dict):
+            continue
+        if isinstance(n.get("energy-kcal_100g"), (int, float)):
+            kcals.append(n["energy-kcal_100g"])
+        elif isinstance(n.get("energy_100g"), (int, float)):  # kJ -> kcal
+            kcals.append(n["energy_100g"] / 4.184)
     return {
         "nutri": nutri.most_common(1)[0][0] if nutri else "?",
         "eco": eco.most_common(1)[0][0] if eco else "?",
