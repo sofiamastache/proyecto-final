@@ -38,20 +38,9 @@ NUTRI_COLORS = {"a": "#1a9850", "b": "#91cf60", "c": "#fee08b",
                 "d": "#fc8d59", "e": "#d73027", "?": "#bdbdbd"}
 GRADE_NUM = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}
 
-PROFILES = {
-    "Laura — Consumidora digital urbana": {
-        "key": "laura",
-        "pitch": "**Cocina rápido, con ingredientes confiables y sostenibles.** "
-                 "Te mostramos recetas con lo que ya tienes, pocos pasos y el Nutri-Score/Eco-Score "
-                 "de lo que te falta, para decidir en segundos.",
-    },
-    "Mariana — Madre de familia buscadora de valor": {
-        "key": "mariana",
-        "pitch": "**Aprovecha lo que ya tienes y compra menos.** "
-                 "Armamos un plan de recetas que reutiliza ingredientes y una sola lista de súper, "
-                 "para que cada peso rinda más.",
-    },
-}
+PITCH = ("**Cocina rápido y sostenible con lo que ya tienes, y compra solo lo necesario.** "
+         "Te mostramos recetas según tu alacena, con pocos pasos y el Nutri-Score/Eco-Score "
+         "de lo que te falta, para decidir en segundos y que cada peso rinda más.")
 
 # ----------------------------------------------------------------------------
 # Capa de APIs: cache + reintentos + manejo de errores
@@ -210,26 +199,20 @@ st.title("🍳 Despensa Inteligente")
 st.caption("De lo que ya tienes en casa a la receta (y la lista del súper) ideal para ti.")
 
 with st.sidebar:
-    st.header("1. ¿Quién eres?")
-    perfil_nombre = st.radio("Perfil", list(PROFILES), label_visibility="collapsed")
-    perfil = PROFILES[perfil_nombre]
-    st.header("2. Tu alacena")
+    st.header("1. Tu alacena")
     elegidos = st.multiselect("Lo que ya tienes (en inglés)", SUGGESTIONS,
                               default=["chicken", "rice", "onions", "garlic"],
                               accept_new_options=True,
                               help="Elige de la lista o escribe el tuyo y presiona Enter.")
     basicos = st.checkbox("Ya tengo básicos (sal, pimienta, agua, aceite)", value=True)
-    st.header("3. Preferencias")
-    if perfil["key"] == "laura":
-        max_pasos = st.slider("Máximo de pasos (aprox.)", 3, 25, 12)
-    else:
-        max_pasos = 99
+    st.header("2. Preferencias")
+    max_pasos = st.slider("Máximo de pasos (aprox.)", 3, 25, 12)
     sin_alcohol = st.checkbox("Bebida sin alcohol", value=True)
     st.divider()
     st.caption("Datos: TheMealDB · Open Food Facts · TheCocktailDB")
 
 terminos = list(dict.fromkeys(e.strip().lower() for e in elegidos if e.strip()))
-st.info(perfil["pitch"])
+st.info(PITCH)
 if not terminos:
     st.warning("Elige al menos un ingrediente de tu alacena para empezar.")
     st.stop()
@@ -252,9 +235,8 @@ recetas = recetas[recetas["Pasos (aprox.)"] <= max_pasos]
 if recetas.empty:
     st.warning("Ninguna receta cumple ese máximo de pasos. Súbelo en el panel izquierdo.")
     st.stop()
-# Laura: pocas faltantes y pocos pasos | Mariana: lo menos que haya que comprar
-orden = ["Faltan", "Pasos (aprox.)"] if perfil["key"] == "laura" else ["Faltan", "Cobertura (%)"]
-recetas = recetas.sort_values(orden, ascending=[True, True if perfil["key"] == "laura" else False])
+# Primero las recetas con menos ingredientes por comprar y menos pasos
+recetas = recetas.sort_values(["Faltan", "Pasos (aprox.)"], ascending=[True, True])
 recetas = recetas.reset_index(drop=True)
 
 tab1, tab2, tab3 = st.tabs(["🍽️ Recetas para ti", "🛒 Lista de compras y nutrición", "🍹 Bebida"])
@@ -285,9 +267,8 @@ with tab1:
 
 # ---- Tab 2: plan, lista de compras y nutricion ------------------------------
 with tab2:
-    por_defecto = 1 if perfil["key"] == "laura" else min(3, len(recetas))
     plan = st.multiselect("Recetas de tu plan", list(recetas["Receta"]),
-                          default=list(recetas["Receta"][:por_defecto]))
+                          default=list(recetas["Receta"][:1]))
     seleccion = recetas[recetas["Receta"].isin(plan)]
     if seleccion.empty:
         st.info("Elige al menos una receta para ver tu lista de compras.")
@@ -310,12 +291,8 @@ with tab2:
 
         m1, m2, m3 = st.columns(3)
         m1.metric("Ingredientes por comprar", len(compras))
-        if perfil["key"] == "mariana":
-            repetidos = int((compras["Se usa en (recetas)"] > 1).sum()) if not compras.empty else 0
-            m2.metric("Se reutilizan entre recetas", repetidos)
-        else:
-            m2.metric("Eco-Score promedio", avg_grade(compras["Eco-Score"].str.lower()).upper()
-                      if not compras.empty else "?")
+        m2.metric("Eco-Score promedio", avg_grade(compras["Eco-Score"].str.lower()).upper()
+                  if not compras.empty else "?")
         m3.metric("Nutri-Score promedio", avg_grade(compras["_grado"]).upper() if not compras.empty else "?")
 
         if compras.empty:
