@@ -374,7 +374,7 @@ st.html(HEADER_HTML)
 
 with st.sidebar:
     st.header("1. Tu alacena")
-    elegidos = st.multiselect("Lo que ya tienes (en inglés)", SUGGESTIONS,
+    elegidos = st.multiselect("Lo que ya tienes", SUGGESTIONS,
                               default=["chicken", "rice", "onions", "garlic"],
                               accept_new_options=True,
                               help="Elige de la lista o escribe el tuyo y presiona Enter.")
