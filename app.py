@@ -11,6 +11,7 @@ import html
 import re
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 import altair as alt
 import pandas as pd
@@ -151,21 +152,77 @@ def off_lookup(ingredient):
 
 
 # ---- TheCocktailDB ----------------------------------------------------------
-def drinks_from_pantry(terms, solo_sin_alcohol):
-    conteo, info = Counter(), {}
-    for t in terms:
-        d = safe("TheCocktailDB", f"{COCKTAILDB}/filter.php", {"i": t.replace(" ", "_")})
-        for x in as_list((d or {}).get("drinks")):
-            conteo[x["idDrink"]] += 1
-            info[x["idDrink"]] = x
-    if solo_sin_alcohol:
-        d = safe("TheCocktailDB", f"{COCKTAILDB}/filter.php", {"a": "Non_Alcoholic"})
-        sin_alcohol = {x["idDrink"]: x for x in as_list((d or {}).get("drinks"))}
-        conteo = Counter({k: v for k, v in conteo.items() if k in sin_alcohol})
-        if not conteo:  # respaldo: sugerencias sin alcohol aunque no usen la alacena
-            return [(x, 0) for x in list(sin_alcohol.values())[:6]], False
-    ordenadas = [(info[k], v) for k, v in conteo.most_common(6)]
-    return ordenadas, True
+# Con la llave gratuita, filter.php?i= solo regresa UNA bebida por ingrediente.
+# Por eso bajamos el catalogo completo por letra inicial (search.php?f=), que si trae
+# los ingredientes de cada bebida, y cruzamos contra la alacena aqui mismo.
+LETRAS = "abcdefghijklmnopqrstuvwxyz0123456789"
+BASICOS_BEBIDA = {"water", "ice", "salt"}
+
+
+def _get_con_reintentos(url, params):
+    for intento in range(3):
+        try:
+            r = requests.get(url, params=params, headers=HEADERS, timeout=8)
+            r.raise_for_status()
+            return r.json()
+        except (requests.RequestException, ValueError):
+            time.sleep(0.5 * (intento + 1))
+    return None
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def catalogo_bebidas():
+    """Todas las bebidas de TheCocktailDB con sus ingredientes (cache de 24 h).
+    Si no responde ninguna letra lanza RuntimeError (y no se guarda en cache)."""
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        respuestas = list(ex.map(lambda l: _get_con_reintentos(f"{COCKTAILDB}/search.php", {"f": l}),
+                                 LETRAS))
+    if all(r is None for r in respuestas):
+        raise RuntimeError("TheCocktailDB no respondió")
+    bebidas = []
+    for r in respuestas:
+        for d in as_list((r or {}).get("drinks")):
+            ings = [(d.get(f"strIngredient{k}") or "").strip() for k in range(1, 16)]
+            bebidas.append({"id": d["idDrink"], "nombre": d["strDrink"], "foto": d.get("strDrinkThumb"),
+                            "alcohol": d.get("strAlcoholic") != "Non alcoholic",
+                            "ingredientes": [i for i in ings if i]})
+    return bebidas
+
+
+def coincide_palabra(item, ingrediente):
+    """Como coincide(), pero por palabra completa: 'ice' no debe contar dentro de 'juice'."""
+    return bool(item) and re.search(rf"\b{re.escape(item)}\b", ingrediente) is not None
+
+
+def drinks_for_plan(terms, en_lista, solo_sin_alcohol, top_n=6):
+    """Ordena las bebidas por: cuántos ingredientes ya tienes, luego cuántos ya vas a comprar
+    para tu receta, y al final cuántos tendrías que comprar de más."""
+    try:
+        catalogo = catalogo_bebidas()
+    except RuntimeError:
+        st.session_state["fallas"].add("TheCocktailDB")
+        return []
+    alacena = [norm(t) for t in terms] + [norm(b) for b in BASICOS_BEBIDA]
+    lista = [norm(i) for i in en_lista]
+    filas = []
+    for b in catalogo:
+        if solo_sin_alcohol and b["alcohol"]:
+            continue
+        tengo, en_compras, extra = [], [], []
+        for ing in b["ingredientes"]:
+            ni = norm(ing)
+            if any(coincide_palabra(p, ni) for p in alacena):
+                tengo.append(ing)
+            elif any(coincide_palabra(p, ni) or coincide_palabra(ni, p) for p in lista):
+                en_compras.append(ing)
+            else:
+                extra.append(ing)
+        # Agua, hielo y sal no cuentan como "aprovechar" la alacena: solo no se compran.
+        reales = [i for i in tengo if not any(coincide_palabra(norm(x), norm(i)) for x in BASICOS_BEBIDA)]
+        filas.append({**b, "tengo": tengo, "en_compras": en_compras, "extra": extra,
+                      "aprovecha": len(reales) + len(en_compras)})
+    filas.sort(key=lambda f: (-f["aprovecha"], len(f["extra"]), f["nombre"]))
+    return filas[:top_n]
 
 
 # ----------------------------------------------------------------------------
@@ -221,25 +278,7 @@ def avg_grade(grades):
     return "abcde"[round(sum(nums) / len(nums)) - 1]
 
 
-def tarjetas_html(df):
-    """Tarjetas con foto, cobertura y lo que falta (top de recetas)."""
-    tarjetas = []
-    for _, r in df.iterrows():
-        foto = html.escape(r["Foto"] or "")
-        img = f'<img src="{foto}/medium" alt="">' if foto else '<div class="di-sinfoto"></div>'
-        origen = " · ".join(x for x in [r["Cocina"], r["Categoría"]] if x)
-        tarjetas.append(f"""
-<div class="di-card">
-  {img}
-  <div class="di-card-body">
-    <p class="di-card-meta">{html.escape(origen)}</p>
-    <p class="di-card-titulo">{html.escape(r["Receta"])}</p>
-    <div class="di-barra"><span style="width:{int(r["Cobertura (%)"])}%"></span></div>
-    <p class="di-card-dato"><b>Ya tienes {int(r["Cobertura (%)"])}%</b> · faltan {int(r["Faltan"])} ·
-       ~{int(r["Pasos (aprox.)"])} pasos</p>
-  </div>
-</div>""")
-    return """
+CARD_CSS = """
 <style>
 .di-grid {display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:16px;}
 .di-card {background:#FFFFFF; border:1px solid #DDD5C4; border-radius:12px; overflow:hidden;}
@@ -251,8 +290,61 @@ def tarjetas_html(df):
 .di-barra span {display:block; height:100%; background:#5B7B3A;}
 .di-card-dato {font-size:.85rem; color:#5E5B50; margin:0;}
 .di-card-dato b {color:#5B7B3A;}
+.di-card-dato + .di-card-dato {margin-top:4px;}
+.di-extra {color:#8A6A3A;}
+.di-ok {background:#E4ECD9; color:#3F5A25; border-radius:99px; padding:2px 10px; font-size:.8rem; font-weight:600;}
 </style>
+"""
+
+
+def tarjetas_html(df):
+    """Tarjetas con foto, cobertura y lo que falta (top de recetas)."""
+    tarjetas = []
+    for _, r in df.iterrows():
+        # Algunas recetas no traen foto, cocina o categoria (pandas los deja como NaN)
+        foto = html.escape(r["Foto"]) if isinstance(r["Foto"], str) else ""
+        img = f'<img src="{foto}/medium" alt="">' if foto else '<div class="di-sinfoto"></div>'
+        origen = " · ".join(x for x in [r["Cocina"], r["Categoría"]] if isinstance(x, str) and x)
+        tarjetas.append(f"""
+<div class="di-card">
+  {img}
+  <div class="di-card-body">
+    <p class="di-card-meta">{html.escape(origen)}</p>
+    <p class="di-card-titulo">{html.escape(r["Receta"])}</p>
+    <div class="di-barra"><span style="width:{int(r["Cobertura (%)"])}%"></span></div>
+    <p class="di-card-dato"><b>Ya tienes {int(r["Cobertura (%)"])}%</b> · faltan {int(r["Faltan"])} ·
+       ~{int(r["Pasos (aprox.)"])} pasos</p>
+  </div>
+</div>""")
+    return CARD_CSS + """
 <div class="di-grid">""" + "".join(tarjetas) + "</div>"
+
+
+def bebidas_html(bebidas):
+    def lista(items):
+        return ", ".join(html.escape(i.lower()) for i in items)
+    tarjetas = []
+    for b in bebidas:
+        lineas = []
+        if b["tengo"]:
+            lineas.append(f'<p class="di-card-dato"><b>Ya tienes:</b> {lista(b["tengo"])}</p>')
+        if b["en_compras"]:
+            lineas.append(f'<p class="di-card-dato"><b>Ya está en tu lista:</b> {lista(b["en_compras"])}</p>')
+        if b["extra"]:
+            lineas.append(f'<p class="di-card-dato di-extra">Comprar de más: {lista(b["extra"])}</p>')
+        else:
+            lineas.append('<p class="di-card-dato"><span class="di-ok">Sin compras extra</span></p>')
+        foto = html.escape(b["foto"]) if isinstance(b["foto"], str) else ""
+        img = f'<img src="{foto}/medium" alt="">' if foto else '<div class="di-sinfoto"></div>'
+        tarjetas.append(f"""
+<div class="di-card">
+  {img}
+  <div class="di-card-body">
+    <p class="di-card-titulo">{html.escape(b["nombre"])}</p>
+    {"".join(lineas)}
+  </div>
+</div>""")
+    return CARD_CSS + '<div class="di-grid">' + "".join(tarjetas) + "</div>"
 
 
 # ----------------------------------------------------------------------------
@@ -391,19 +483,16 @@ with tab2:
 
 # ---- Tab 3: bebida ----------------------------------------------------------
 with tab3:
-    bebidas, de_alacena = drinks_from_pantry(terminos, sin_alcohol)
+    en_lista = [i for _, f in seleccion.iterrows() for i in f["lista_falta"]] if plan else []
+    st.subheader("Algo para acompañar")
+    st.caption("Bebidas que aprovechan tu alacena y lo que ya vas a comprar para tus recetas, "
+               "con lo mínimo extra.")
+    bebidas = drinks_for_plan(terminos, en_lista, sin_alcohol)
     if not bebidas:
-        st.info("No encontramos bebidas con tu alacena. Desmarca 'Bebida sin alcohol' o agrega ingredientes.")
+        st.info("No pudimos cargar bebidas en este momento. Intenta de nuevo en un momento.")
     else:
-        if de_alacena:
-            st.write("Bebidas que puedes armar con algo de tu alacena:")
-        else:
-            st.write("Ninguna usa tu alacena, pero estas opciones sin alcohol combinan con cualquier plato:")
-        cols = st.columns(3)
-        for i, (b, n) in enumerate(bebidas):
-            with cols[i % 3]:
-                st.image(b["strDrinkThumb"], width="stretch")
-                st.markdown(f"**{b['strDrink']}**" + (f" · usa {n} de tus ingredientes" if n else ""))
+        st.html(bebidas_html(bebidas))
+        st.caption("Agua, hielo y sal cuentan como básicos de casa.")
 
 # ---- Estado de las APIs -----------------------------------------------------
 fallas = st.session_state["fallas"]
